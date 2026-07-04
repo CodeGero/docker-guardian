@@ -1,0 +1,75 @@
+name: 'Docker Guardian'
+description: 'Scan Dockerfiles for security vulnerabilities, best practices, and optimization opportunities.'
+author: 'Kryptorious Quantum Biosciences, Inc.'
+branding:
+  icon: 'package'
+  color: 'blue'
+
+inputs:
+  path:
+    description: 'Path to Dockerfile or directory'
+    required: false
+    default: '.'
+  fail-on-error:
+    description: 'Fail workflow on issues'
+    required: false
+    default: 'true'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install Hadolint
+      shell: bash
+      run: |
+        if ! command -v hadolint &> /dev/null; then
+          wget -q -O /usr/local/bin/hadolint https://github.com/hadolint/hadolint/releases/latest/download/hadolint-Linux-x86_64 2>/dev/null || true
+          chmod +x /usr/local/bin/hadolint 2>/dev/null || true
+        fi
+
+    - name: Scan Dockerfiles
+      shell: bash
+      run: |
+        echo "Scanning Dockerfiles..."
+        ISSUES=0
+
+        find ${{ inputs.path }} -name 'Dockerfile*' -o -name '*.dockerfile' 2>/dev/null | while read -r file; do
+          echo ""
+          echo "  File: $file"
+
+          if command -v hadolint &> /dev/null; then
+            hadolint "$file" 2>&1 || true
+            RESULT=$(hadolint "$file" 2>&1 | wc -l)
+            if [ "$RESULT" -gt 0 ]; then
+              ISSUES=$((ISSUES + RESULT))
+            fi
+          fi
+
+          # Basic checks
+          if grep -q "latest" "$file" 2>/dev/null; then
+            echo "  Warning: Using 'latest' tag — pin a specific version"
+            ISSUES=$((ISSUES + 1))
+          fi
+          if grep -qiE "^FROM.*root" "$file" 2>/dev/null; then
+            echo "  Warning: Running as root — add USER directive"
+            ISSUES=$((ISSUES + 1))
+          fi
+          if ! grep -qi "HEALTHCHECK" "$file" 2>/dev/null; then
+            echo "  Info: No HEALTHCHECK defined"
+          fi
+          if grep -q "apt-get install" "$file" 2>/dev/null && ! grep -q "rm -rf /var/lib/apt/lists" "$file" 2>/dev/null; then
+            echo "  Warning: apt cache not cleaned — add cleanup step"
+            ISSUES=$((ISSUES + 1))
+          fi
+        done
+
+        if [ "$ISSUES" -gt 0 ] && [ "${{ inputs.fail-on-error }}" = "true" ]; then
+          exit 1
+        fi
+
+    - name: Summary
+      shell: bash
+      run: |
+        echo ""
+        echo "Docker Guardian complete"
+        echo "Premium: Custom rules, multi-stage optimization, SBOM generation"
+        echo "https://kryptorious.gumroad.com/l/jbvet"
